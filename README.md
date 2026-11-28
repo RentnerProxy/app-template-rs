@@ -1,3 +1,68 @@
 # RentnerProxy app template (Rust)
 
-Rust and Tokio starter template for RentnerProxy apps, with a TypeScript UI. The template arrives with its first pull request.
+Use this template or fork it to start a RentnerProxy app with a Rust backend. Greeting is a small Tokio backend built on [`rentnerproxy-app-runtime`](https://github.com/RentnerProxy/app-sdk/tree/main/core/app-runtime) with a packaged React UI. It saves one greeting per installation, follows the host theme and language, and asks the host to confirm a change.
+
+It behaves like the TypeScript template [app-template-ts](https://github.com/RentnerProxy/app-template-ts) and passes the same runtime test. Choose Rust for CPU-heavy or memory-sensitive apps on small appliances:
+
+| Backend  | Peak memory | Threads | `bin/app` |
+| -------- | ----------- | ------- | --------- |
+| Rust     | 18 MB       | 2       | 12 MB     |
+| Bun (TS) | 56 MB       | 16      | 109 MB    |
+
+Measured on Linux AMD64 with 400 Greeting operations. The manifest therefore declares `memoryMiB: 32` and `processLimit: 16`.
+
+## Run locally
+
+Use AMD64 or ARM64 Linux (or WSL), Bun **1.4.4**, [rustup](https://rustup.rs) (it installs the toolchain pinned in `core/rust-toolchain.toml`), GNU tar and `zstd`.
+
+```sh
+bun install --frozen-lockfile --ignore-scripts
+bun run dev
+bun run check        # TypeScript, Oxlint, formatting, rustfmt and Clippy
+bun run core:test    # Rust backend tests
+bun run core:build   # debug backend for bun run test
+bun run test         # TypeScript tests and the runtime test against the backend
+bun run build
+```
+
+Open the loopback URL printed by `bun run dev`. It builds the debug backend, and the local Platform stub starts it with synthetic installation data and hosts the UI in an isolated iframe. Use the controls to switch theme, language or route, simulate readiness changes, or replace the iframe. The greeting survives a restart in `.app-dev/data`.
+
+The stub also serves the `core.sock` platform API from the published contract: context, authorization checks, notifications, audit events, owned proxy host changes as durable operations, and the event stream. Operations it does not simulate answer `501 notImplemented`. To give the app a database, set `APP_DEV_DATABASE_URL` to the superuser URL of a disposable PostgreSQL 18. The stub then provisions the database and runs the migrations like the platform. With `APP_TEST_DATABASE_URL` pointing to such a server, `bun run test` checks the provisioning and `bun run test:database` checks the backend's own connection.
+
+`bun run build` writes a `.tar.zst` development archive under `dist/` with a synthetic source identity. GitHub CI builds the same package on both Linux architectures, runs the packaged backend in the platform appliance image and attaches development archives with the tested repository ID and commit.
+
+## Layout
+
+| Path                                                 | Content                                                                                                                                    |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `core/`                                              | The Rust backend: `src/lib.rs` starts the app, `src/greeting.rs` implements the operations, `src/database.rs` connects to the app database |
+| `web/src/`                                           | The React UI in `features/Greeting/`, shared validation in `lib/`, and the TypeScript tests                                                |
+| `scripts/`                                           | Build, dev host and Platform stub, run from the root `package.json`                                                                        |
+| `api/openapi.json`, `app.config.json`, `migrations/` | The app's operations, its manifest and its data migrations                                                                                 |
+
+## Adapt the app
+
+- Change the namespaced app ID, version, display metadata and requested permissions in `app.config.json`. The build validates it against [`@rentnerproxy/app-contracts`](https://www.npmjs.com/package/@rentnerproxy/app-contracts), and the backend reads the same file when it checks its bootstrap.
+- Define app operations and their permissions in `api/openapi.json`. The example separates `greeting-read` and `greeting-write`. This document describes only the app's own operations; the platform protocol comes from the contract. Its `x-rentnerproxy-native-ui` block lets the platform render the overview form and details table natively.
+- Implement operations in `core/src/` with the `App` trait of `rentnerproxy-app-runtime`, and the static React UI in `web/src/features/Greeting/`. The UI requests operations through the typed MessageChannel bridge. The backend stays the authority for every operation; the UI's checks only help the user.
+- A repository created from this template does not inherit its labels. In a new RentnerProxy repository, copy the labels that `.github/labeler.yml` and Dependabot use before the first pull request: `gh label clone RentnerProxy/app-template-rs --repo RentnerProxy/<repository>`. Outside the RentnerProxy organization, the labeling, autofix and PR maintenance jobs are skipped.
+
+Platform passes the bootstrap descriptor on stdin and authorizes access to the private `app.sock` and `core.sock` sockets. `Bootstrap::read` checks it, and the backend verifies its own installation context with `PlatformClient::verify_context` before it announces readiness. `AppServer` authenticates every request on `app.sock` and validates payloads and results against the contract. Greeting stores its greeting in its private working directory.
+
+`PlatformClient` calls `core.sock` through the contract's typed request and response descriptors. Give every change an idempotency key from `new_idempotency_key()` and reuse it for retries, also after a restart; the client repeats such calls itself when the platform is briefly unavailable. `wait_for_operation()` polls durable operations, and `follow_events()` resumes the event stream from the last processed cursor and calls your `on_resync` when the cursor expired (410). An error with `stale_generation()` (412, or a rejected credential or generation) means a newer generation replaced this process: stop background work instead of retrying.
+
+The sandbox counts threads against `processLimit` and admits only Unix sockets, so the backend runs on a current-thread Tokio runtime with a small blocking pool.
+
+## Data and migrations
+
+The platform provisions a PostgreSQL database for apps that declare `data`. It runs the declared `migrations/**.sql` steps in one transaction as a separate schema owner and records the reached version. Steps must be plain SQL without transaction control or psql commands. Version 0 means a new installation; each step leads from `fromVersion` to the target. The example targets version 2 from both 0 and 1, because Greeting 1.0 kept version 1 in files only. Bump `targetVersion`, `readVersions` and `writeVersions` together and add a step for every version that installations may have.
+
+At runtime, `AppDatabase::from_env()` reads `RENTNERPROXY_APP_DATABASE_URL_FILE`, and `app::connect()` in `core/src/database.rs` connects with `tokio-postgres` as the runtime role through the platform's socket directory. That role may only read and change rows in the `app` schema, such as the example table `app.greeting_history`. Keep the URL and password out of logs.
+
+## Package and submit
+
+The build produces `bin/app`, a generated `app.json` with target and source identity, `api/openapi.json`, `ui/` assets, `migrations/`, and `LICENSE`. The backend is a native binary linked against the glibc of the build host. Build on a host whose glibc is not newer than the appliance's (Debian 13); the CI runners and the appliance runtime test check this.
+
+The Marketplace candidate build runs `bun run build` offline in the platform appliance image, which has no Rust toolchain yet. Until the Marketplace supports Rust backends, build and test Rust apps with this template's CI; submission through the [Marketplace](https://github.com/RentnerProxy/marketplace) follows once its candidate pipeline builds Cargo projects.
+
+`rentnerproxy-app-runtime` is pinned to a reviewed app-sdk commit in `core/Cargo.toml` until its first release on crates.io; switch to the crates.io version then.
