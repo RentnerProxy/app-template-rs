@@ -114,6 +114,39 @@ async fn a_saved_greeting_survives_a_restart_in_a_private_file() {
     assert_eq!(restarted.get().await, "Gude from Rust!");
 }
 
+#[tokio::test]
+async fn saving_again_retries_a_failed_directory_sync() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("greeting.json");
+    let greeting = Greeting::load(&path).unwrap();
+    // Without read permission the rename still works, but the directory cannot be opened to
+    // sync it.
+    fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o300)).unwrap();
+    if fs::File::open(directory.path()).is_ok() {
+        // Running as root ignores the permission, so the failure cannot be simulated.
+        fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        return;
+    }
+    let unsynced = greeting.save("Gude from Rust!").await;
+    fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(unsynced.is_err());
+    // The file already holds the new greeting, so it is current.
+    assert_eq!(greeting.get().await, "Gude from Rust!");
+
+    // Saving it again syncs the directory instead of reporting success right away.
+    fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o300)).unwrap();
+    let retried = greeting.save("Gude from Rust!").await;
+    fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(retried.is_err());
+    greeting.save("Gude from Rust!").await.unwrap();
+    assert_eq!(
+        Greeting::load(&path).unwrap().get().await,
+        "Gude from Rust!"
+    );
+}
+
 #[test]
 fn a_corrupt_state_stops_the_start_instead_of_being_replaced() {
     let directory = tempfile::tempdir().unwrap();

@@ -61,7 +61,13 @@ pub struct Greeting {
     path: PathBuf,
     /// The current greeting. Holding the lock across a write orders writes and lets reads wait
     /// for a pending one.
-    current: Mutex<String>,
+    current: Mutex<Current>,
+}
+
+struct Current {
+    greeting: String,
+    /// False after a rename whose directory sync failed, until a later sync succeeds.
+    durable: bool,
 }
 
 impl Greeting {
@@ -92,38 +98,46 @@ impl Greeting {
         };
         Ok(Self {
             path,
-            current: Mutex::new(greeting),
+            current: Mutex::new(Current {
+                greeting,
+                durable: true,
+            }),
         })
     }
 
     /// The current greeting, after any pending write.
     pub async fn get(&self) -> String {
-        self.current.lock().await.clone()
+        self.current.lock().await.greeting.clone()
     }
 
-    /// Save a greeting durably, then make it current. Saving the current greeting writes
-    /// nothing.
+    /// Save a greeting durably, then make it current. Saving the current greeting again writes
+    /// nothing, but retries a directory sync that failed before.
     ///
     /// # Errors
     ///
     /// Returns the I/O error of the write. When the file was not replaced, the previous greeting
     /// stays current and saved. When only syncing its directory failed, the file holds the new
-    /// greeting, so it becomes current, but a crash may still restore the previous one.
+    /// greeting, so it becomes current, but a crash may still restore the previous one until a
+    /// later save succeeds.
     pub async fn save(&self, greeting: &str) -> io::Result<()> {
         let mut current = self.current.lock().await;
-        if *current == greeting {
-            return Ok(());
+        if current.greeting != greeting {
+            let path = self.path.clone();
+            let document = format!("{}\n", json!({ "greeting": greeting }));
+            spawn_blocking(move || write_atomically(&path, document.as_bytes()))
+                .await
+                .map_err(io::Error::other)??;
+            greeting.clone_into(&mut current.greeting);
+            current.durable = false;
         }
-        let path = self.path.clone();
-        let document = format!("{}\n", json!({ "greeting": greeting }));
-        spawn_blocking(move || write_atomically(&path, document.as_bytes()))
-            .await
-            .map_err(io::Error::other)??;
-        greeting.clone_into(&mut current);
-        let path = self.path.clone();
-        spawn_blocking(move || sync_directory(&path))
-            .await
-            .map_err(io::Error::other)?
+        if !current.durable {
+            let path = self.path.clone();
+            spawn_blocking(move || sync_directory(&path))
+                .await
+                .map_err(io::Error::other)??;
+            current.durable = true;
+        }
+        Ok(())
     }
 }
 
