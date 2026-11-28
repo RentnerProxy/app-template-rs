@@ -9,7 +9,7 @@ publish = false
 
 [dependencies]
 # Pinned to the reviewed app-sdk commit until rentnerproxy-app-runtime is on crates.io.
-rentnerproxy-app-runtime = { git = "https://github.com/RentnerProxy/app-sdk", rev = "cedb44933e602bf81e3a144224544211c54d4114" }
+rentnerproxy-app-runtime = { git = "https://github.com/RentnerProxy/app-sdk", rev = "befd42925ce10395b9a4fbd2fdc77f30be8c6537" }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 tokio = { version = "1.54", features = ["macros", "rt", "signal", "sync"] }

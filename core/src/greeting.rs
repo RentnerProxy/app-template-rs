@@ -106,7 +106,9 @@ impl Greeting {
     ///
     /// # Errors
     ///
-    /// Returns the I/O error of the write. The previous greeting stays current and saved.
+    /// Returns the I/O error of the write. When the file was not replaced, the previous greeting
+    /// stays current and saved. When only syncing its directory failed, the file holds the new
+    /// greeting, so it becomes current, but a crash may still restore the previous one.
     pub async fn save(&self, greeting: &str) -> io::Result<()> {
         let mut current = self.current.lock().await;
         if *current == greeting {
@@ -118,12 +120,15 @@ impl Greeting {
             .await
             .map_err(io::Error::other)??;
         greeting.clone_into(&mut current);
-        Ok(())
+        let path = self.path.clone();
+        spawn_blocking(move || sync_directory(&path))
+            .await
+            .map_err(io::Error::other)?
     }
 }
 
 /// Write a private file next to the target and rename it over the target, so a crash leaves
-/// either the old or the new greeting.
+/// either the old or the new greeting. The rename is durable once [`sync_directory`] succeeds.
 fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut name = path.as_os_str().to_owned();
     name.push(format!(".{}.tmp", uuid::Uuid::new_v4()));
@@ -143,6 +148,15 @@ fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
         let _ = fs::remove_file(&temporary);
     }
     written
+}
+
+/// Sync the directory that holds `path`, which persists a rename into it.
+fn sync_directory(path: &Path) -> io::Result<()> {
+    let directory = path
+        .parent()
+        .filter(|directory| !directory.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    File::open(directory)?.sync_all()
 }
 
 impl App for Greeting {

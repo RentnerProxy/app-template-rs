@@ -8,14 +8,19 @@ const root = join(import.meta.dir, '..')
 const uiDirectory = join(root, 'dist/dev-ui')
 // Optional: a disposable PostgreSQL superuser URL for the app database.
 const databaseAdminUrl = process.env.APP_DEV_DATABASE_URL
+const shutdown = new AbortController()
 const stopped = Promise.withResolvers<void>()
-const stop = () => stopped.resolve()
+const stop = () => {
+    shutdown.abort()
+    stopped.resolve()
+}
 process.once('SIGINT', stop)
 process.once('SIGTERM', stop)
 
 try {
     await buildUi(uiDirectory)
-    const executable = await buildBackend('debug')
+    const executable = await buildBackend('debug', shutdown.signal)
+    shutdown.signal.throwIfAborted()
     const host = await startDevHost({
         uiDirectory,
         executable,
@@ -29,6 +34,9 @@ try {
     } finally {
         await host.stop()
     }
+} catch (error) {
+    // A stop before the host started ends the launcher without starting it.
+    if (error !== shutdown.signal.reason) throw error
 } finally {
     process.removeListener('SIGINT', stop)
     process.removeListener('SIGTERM', stop)
