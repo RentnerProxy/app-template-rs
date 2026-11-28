@@ -921,9 +921,9 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "rentnerproxy-app-contracts"
-version = "1.2.0"
+version = "1.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2eaa9d69dba6a6e32870f46f349586c7e549fa68ed71c10e177754bc6cff18ee"
+checksum = "992fefcd901855c854b488cddce81a06bcb6ad2242b55dc426572608135cadc5"
 dependencies = [
  "jsonschema",
  "serde_json",
@@ -931,9 +931,9 @@ dependencies = [
 
 [[package]]
 name = "rentnerproxy-app-runtime"
-version = "1.2.0"
+version = "1.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d55e4df028d4e1a4bc570426bdc9ef24ede2af6e622831ab60128eb78103d7f8"
+checksum = "0535671d8247519f73d4a45e7e8d1eb0f8d4c55c40bc8c79b05db6e2dcf1c1bb"
 dependencies = [
  "bytes",
  "http-body-util",

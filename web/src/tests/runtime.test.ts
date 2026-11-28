@@ -8,6 +8,31 @@ import { startDevRuntime } from '../../../scripts/dev/runtime.ts'
 import { defaultGreeting } from '../lib/greeting.ts'
 
 test.skipIf(process.platform !== 'linux')(
+    'The backend runs with the versions the platform negotiated and reports them',
+    async () => {
+        const dataDirectory = await mkdtemp(join(tmpdir(), 'greeting-runtime-test-'))
+        const executable = process.env.GREETING_APP_EXECUTABLE
+        const options = { dataDirectory, ...(executable && { executable }) }
+        try {
+            // 1.0.0 for this manifest's `>=1.0.0` ranges, 1.1.0 for an app that requires 1.1.0.
+            for (const version of ['1.0.0', '1.1.0']) {
+                const versions = { appProtocol: version, platformApi: version, uiBridge: version }
+                const runtime = await startDevRuntime({ ...options, versions })
+                try {
+                    const ready = await (await runtime.fetchApp('ready')).json()
+                    expect(ready).toMatchObject({ protocolVersion: version })
+                } finally {
+                    await runtime.stop()
+                }
+            }
+        } finally {
+            await rm(dataDirectory, { recursive: true, force: true })
+        }
+    },
+    15_000,
+)
+
+test.skipIf(process.platform !== 'linux')(
     'Greeting uses scoped v1 IPC and persists across restart',
     async () => {
         const dataDirectory = await mkdtemp(join(tmpdir(), 'greeting-runtime-test-'))
