@@ -1,6 +1,6 @@
 # RentnerProxy app template (Rust)
 
-Use this template or fork it to start a RentnerProxy app with a Rust backend. Greeting is a small Tokio backend built on [`rentnerproxy-app-runtime`](https://github.com/RentnerProxy/app-sdk/tree/main/core/app-runtime) with a packaged React UI. It saves one greeting per installation, follows the host theme and language, and asks the host to confirm a change.
+Use this template or fork it to start a RentnerProxy app with a Rust backend. Greeting is a small Tokio backend built on [`rentnerproxy-app-runtime`](https://docs.rs/rentnerproxy-app-runtime) with a packaged React UI. It saves one greeting per installation, follows the host theme and language, and asks the host to confirm a change.
 
 It behaves like the TypeScript template [app-template-ts](https://github.com/RentnerProxy/app-template-ts) and passes the same runtime test. Choose Rust for CPU-heavy or memory-sensitive apps on small appliances:
 
@@ -64,5 +64,3 @@ At runtime, `AppDatabase::from_env()` reads `RENTNERPROXY_APP_DATABASE_URL_FILE`
 The build produces `bin/app`, a generated `app.json` with target and source identity, `api/openapi.json`, `ui/` assets, `migrations/`, and `LICENSE`. The backend is a native binary linked against the glibc of the build host. Build on a host whose glibc is not newer than the appliance's (Debian 13); the CI runners and the appliance runtime test check this.
 
 The Marketplace candidate build runs `bun run build` offline in the platform appliance image, which has no Rust toolchain yet. Until the Marketplace supports Rust backends, build and test Rust apps with this template's CI; submission through the [Marketplace](https://github.com/RentnerProxy/marketplace) follows once its candidate pipeline builds Cargo projects.
-
-`rentnerproxy-app-runtime` is pinned to a reviewed app-sdk commit in `core/Cargo.toml` until its first release on crates.io; switch to the crates.io version then.
