@@ -63,4 +63,10 @@ At runtime, `AppDatabase::from_env()` reads `RENTNERPROXY_APP_DATABASE_URL_FILE`
 
 The build produces `bin/app`, a generated `app.json` with target and source identity, `api/openapi.json`, `ui/` assets, `migrations/`, and `LICENSE`. The backend is a native binary linked against the glibc of the build host. Build on a host whose glibc is not newer than the appliance's (Debian 13); the CI runners and the appliance runtime test check this.
 
-The Marketplace candidate build runs `bun run build` offline in the platform appliance image, which has no Rust toolchain yet. Until the Marketplace supports Rust backends, build and test Rust apps with this template's CI; submission through the [Marketplace](https://github.com/RentnerProxy/marketplace) follows once its candidate pipeline builds Cargo projects.
+The [Marketplace candidate build](https://github.com/RentnerProxy/marketplace/issues/105) uses the same `bun run build` entrypoint. It supplies `APP_PACKAGE_DIR`, `APP_TARGET`, `APP_SOURCE_REPOSITORY_ID` and `APP_SOURCE_COMMIT`.
+
+- **Crates**: it fetches the crates of `core/Cargo.lock`. They must come from crates.io, or from a RentnerProxy Git repository pinned to a full commit.
+- **Toolchain**: it compiles the backend offline with its own pinned stable Rust toolchain on Debian 13, without `core/rust-toolchain.toml` and without `.cargo/` configuration. Keep `rust-version` in `core/Cargo.toml` accurate.
+- **Checks**: it checks the package against the appliance's libraries and starts it in the appliance.
+
+Push the intended revision to a public GitHub repository. Submit its `owner/repo` and the full commit SHA from `git rev-parse HEAD`, along with the app ID, version, and targets. Marketplace builds the submitted source in isolation. Its approval and signed catalog workflow uses the exact approved package digests.
