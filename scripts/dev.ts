@@ -21,11 +21,13 @@ try {
     await buildUi(uiDirectory)
     const executable = await buildBackend('debug', shutdown.signal)
     shutdown.signal.throwIfAborted()
+    // The host startup stops what it already started when the signal aborts.
     const host = await startDevHost({
         uiDirectory,
         executable,
         dataDirectory: join(root, '.app-dev/data'),
         ...(databaseAdminUrl && { databaseAdminUrl }),
+        signal: shutdown.signal,
     })
     try {
         console.log('Local Platform stub running at ' + host.url.href)
