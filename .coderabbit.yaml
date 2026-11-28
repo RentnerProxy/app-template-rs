@@ -1,0 +1,26 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: en-US
+reviews:
+    profile: chill
+    request_changes_workflow: false
+    path_filters:
+        - '!bun.lock'
+        - '!core/Cargo.lock'
+    path_instructions:
+        - path: 'core/**'
+          instructions: |
+              Review Rust correctness, input validation, failure handling and resource cleanup in
+              the backend. Check how it uses rentnerproxy-app-runtime for its bootstrap, platform
+              context and app socket, and that it fits the sandbox (one runtime thread, Unix
+              sockets only).
+        - path: 'web/**'
+          instructions: |
+              Review correctness, the UI bridge boundary, input validation and failure handling.
+              The backend in core/ stays the authority for every operation.
+        - path: 'scripts/**'
+          instructions: |
+              Check build reproducibility, package contents, input validation and path handling.
+        - path: '.github/**'
+          instructions: |
+              Check least privilege, pinned actions, untrusted PR boundaries, commit identity and
+              secret redaction. Never suggest reading real .env files or exposing secret values.

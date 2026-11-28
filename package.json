@@ -1,0 +1,36 @@
+{
+    "name": "rentnerproxy-app-template-rs",
+    "private": true,
+    "type": "module",
+    "packageManager": "bun@1.4.4",
+    "scripts": {
+        "dev": "bun --no-env-file --no-orphans scripts/dev.ts",
+        "typecheck": "bun --no-env-file --check --tsconfig-override tsconfig.json",
+        "lint": "oxlint web scripts .github/scripts",
+        "format": "bun --no-env-file fmt web scripts .github app.config.json api package.json tsconfig.json README.md",
+        "format:check": "bun --no-env-file fmt --check web scripts .github app.config.json api package.json tsconfig.json README.md",
+        "check": "bun --no-env-file run typecheck && bun --no-env-file run lint && bun --no-env-file run format:check && bun --no-env-file run core:check",
+        "test": "bun --no-env-file test web/src/tests",
+        "test:database": "bun --no-env-file scripts/test-database.ts",
+        "build": "bun --no-env-file scripts/build.ts",
+        "core:build": "cd core && cargo build --locked",
+        "core:check": "cd core && cargo fmt --all -- --check && cargo clippy --locked --all-targets -- -D warnings",
+        "core:format": "cd core && cargo fmt --all",
+        "core:test": "cd core && cargo test --locked"
+    },
+    "dependencies": {
+        "@rentnerkev/toasts": "3.9.1",
+        "@rentnerproxy/app-contracts": "1.1.0",
+        "react": "19.3.1",
+        "react-dom": "19.3.1"
+    },
+    "devDependencies": {
+        "@playwright/test": "1.65.1",
+        "@types/bun": "1.4.5",
+        "@types/react": "19.3.3",
+        "@types/react-dom": "19.3.0",
+        "bun-plugin-tailwind": "0.1.2",
+        "oxlint": "1.95.0",
+        "tailwindcss": "4.3.5"
+    }
+}
