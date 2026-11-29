@@ -125,7 +125,17 @@ export async function startDevRuntime({
         idempotencyKey: string = randomUUID(),
         scope?: Scope,
     ) {
-        return fetch('http://localhost/app/v1/api/' + operation, {
+        return callOperation(operation, payload, idempotencyKey, scope)
+    }
+
+    /** Calls any app operation; the caller checks the ID and the permissions. */
+    function callOperation(
+        operationId: string,
+        payload: Record<string, unknown>,
+        idempotencyKey: string = randomUUID(),
+        scope?: Scope,
+    ) {
+        return fetch('http://localhost/app/v1/api/' + encodeURIComponent(operationId), {
             unix: appSocket,
             method: 'POST',
             headers: {
@@ -243,6 +253,7 @@ export async function startDevRuntime({
                             fetchApp,
                             fetchCore,
                             callGreeting,
+                            callOperation,
                             stop,
                         }
                     }
