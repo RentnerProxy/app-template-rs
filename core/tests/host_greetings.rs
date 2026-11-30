@@ -26,6 +26,10 @@ async fn run(
         .map_err(|problem| (problem.status(), problem.code().to_owned()))
 }
 
+fn invalid() -> Result<Value, (u16, String)> {
+    Err((400, "invalidRequest".to_owned()))
+}
+
 fn stored(path: &Path) -> Value {
     serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap()
 }
@@ -34,23 +38,15 @@ fn stored(path: &Path) -> Value {
 async fn the_backend_and_the_published_schema_agree_on_host_ids() {
     let openapi = openapi();
     let schemas = &openapi["components"]["schemas"];
-    let proxy_host_id = Regex::new(
-        schemas["HostGreetingsQuery"]["properties"]["proxyHostIds"]["items"]["pattern"]
-            .as_str()
-            .unwrap(),
-    )
-    .unwrap();
-    let record_id = Regex::new(
-        schemas["HostSelector"]["properties"]["hostId"]["pattern"]
-            .as_str()
-            .unwrap(),
-    )
-    .unwrap();
+    let item = &schemas["HostGreetingsQuery"]["properties"]["proxyHostIds"]["items"];
+    // Every host operation takes the same platform proxy host IDs.
+    for schema in ["HostSelector", "HostGreeting"] {
+        assert_eq!(
+            schemas[schema]["properties"]["hostId"]["pattern"], item["pattern"],
+            "{schema}"
+        );
+    }
     // A saved greeting follows the same rules as the installation's greeting.
-    assert_eq!(
-        schemas["HostGreeting"]["properties"]["hostId"],
-        schemas["HostSelector"]["properties"]["hostId"]
-    );
     for rule in ["pattern", "minLength", "maxLength"] {
         assert_eq!(
             schemas["HostGreeting"]["properties"]["greeting"][rule],
@@ -58,6 +54,7 @@ async fn the_backend_and_the_published_schema_agree_on_host_ids() {
             "{rule}"
         );
     }
+    let pattern = Regex::new(item["pattern"].as_str().unwrap()).unwrap();
 
     let directory = tempfile::tempdir().unwrap();
     let hosts = HostGreetings::load(directory.path().join("host-greetings.json")).unwrap();
@@ -76,36 +73,16 @@ async fn the_backend_and_the_published_schema_agree_on_host_ids() {
         ("host-1", false),
         ("", false),
     ] {
-        assert_eq!(proxy_host_id.is_match(id), accepted, "schema: {id}");
-        let result = run(
+        assert_eq!(pattern.is_match(id), accepted, "schema: {id}");
+        let column = run(
             &hosts,
             "get-host-greetings",
             json!({ "proxyHostIds": [id] }),
         )
         .await;
-        assert_eq!(result.is_ok(), accepted, "backend: {id}");
-    }
-    let longest = "a".repeat(64);
-    let too_long = "a".repeat(65);
-    for (id, accepted) in [
-        ("host-1", true),
-        ("a", true),
-        ("0", true),
-        ("a_b-c", true),
-        ("0198d98a-0000-7000-8000-000000000001", true),
-        (longest.as_str(), true),
-        (too_long.as_str(), false),
-        ("", false),
-        ("Host-1", false),
-        ("-host", false),
-        ("_host", false),
-        ("host 1", false),
-        ("host.1", false),
-        ("hö", false),
-    ] {
-        assert_eq!(record_id.is_match(id), accepted, "schema: {id}");
-        let result = run(&hosts, "get-host-greeting", json!({ "hostId": id })).await;
-        assert_eq!(result.is_ok(), accepted, "backend: {id}");
+        assert_eq!(column.is_ok(), accepted, "column: {id}");
+        let dialog = run(&hosts, "get-host-greeting", json!({ "hostId": id })).await;
+        assert_eq!(dialog.is_ok(), accepted, "dialog: {id}");
     }
 }
 
@@ -166,24 +143,28 @@ async fn the_column_answers_the_greetings_of_the_requested_hosts_only() {
 async fn a_host_greeting_survives_a_restart_in_a_private_file_and_is_removed_with_null() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("host-greetings.json");
+    let host = host_id(1);
     let first = HostGreetings::load(&path).unwrap();
     assert_eq!(
-        run(&first, "get-host-greeting", json!({ "hostId": "host-1" })).await,
-        Ok(json!({ "hostId": "host-1", "greeting": null }))
+        run(&first, "get-host-greeting", json!({ "hostId": host })).await,
+        Ok(json!({ "hostId": host, "greeting": null }))
     );
     // Removing a greeting that does not exist writes nothing.
-    let removal = json!({ "hostId": "host-1", "greeting": null });
+    let removal = json!({ "hostId": host, "greeting": null });
     assert_eq!(
         run(&first, "save-host-greeting", removal.clone()).await,
         Ok(removal.clone())
     );
     assert!(!path.exists());
-    let save = json!({ "hostId": "host-1", "greeting": "Moin!" });
+    let save = json!({ "hostId": host, "greeting": "Moin!" });
     assert_eq!(
         run(&first, "save-host-greeting", save.clone()).await,
         Ok(save)
     );
-    assert_eq!(stored(&path), json!({ "hosts": { "host-1": "Moin!" } }));
+    assert_eq!(
+        stored(&path),
+        json!({ "hosts": { host.as_str(): "Moin!" } })
+    );
     let mode = fs::metadata(&path).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o600);
     assert_eq!(
@@ -194,26 +175,16 @@ async fn a_host_greeting_survives_a_restart_in_a_private_file_and_is_removed_wit
 
     let restarted = HostGreetings::load(&path).unwrap();
     assert_eq!(
-        run(
-            &restarted,
-            "get-host-greeting",
-            json!({ "hostId": "host-1" })
-        )
-        .await,
-        Ok(json!({ "hostId": "host-1", "greeting": "Moin!" }))
+        run(&restarted, "get-host-greeting", json!({ "hostId": host })).await,
+        Ok(json!({ "hostId": host, "greeting": "Moin!" }))
     );
     assert_eq!(
         run(&restarted, "save-host-greeting", removal.clone()).await,
         Ok(removal)
     );
     assert_eq!(
-        run(
-            &restarted,
-            "get-host-greeting",
-            json!({ "hostId": "host-1" })
-        )
-        .await,
-        Ok(json!({ "hostId": "host-1", "greeting": null }))
+        run(&restarted, "get-host-greeting", json!({ "hostId": host })).await,
+        Ok(json!({ "hostId": host, "greeting": null }))
     );
     assert_eq!(stored(&path), json!({ "hosts": {} }));
 }
@@ -227,8 +198,7 @@ async fn concurrent_saves_are_applied_one_after_the_other() {
     for index in 0..20 {
         let hosts = Arc::clone(&hosts);
         saves.spawn(async move {
-            let save =
-                json!({ "hostId": format!("host-{index}"), "greeting": format!("Hello {index}") });
+            let save = json!({ "hostId": host_id(index), "greeting": format!("Hello {index}") });
             hosts.run("save-host-greeting", &save).await
         });
     }
@@ -241,6 +211,45 @@ async fn concurrent_saves_are_applied_one_after_the_other() {
         fs::read_dir(directory.path()).unwrap().count(),
         1,
         "no temporary file stays"
+    );
+}
+
+#[tokio::test]
+async fn a_read_waits_for_the_pending_saves_in_their_order() {
+    let directory = tempfile::tempdir().unwrap();
+    let hosts = HostGreetings::load(directory.path().join("host-greetings.json")).unwrap();
+    let host = host_id(1);
+    // Polled in this order, the saves take the lock first and the read queues behind them.
+    let (first, second, read) = tokio::join!(
+        run(
+            &hosts,
+            "save-host-greeting",
+            json!({ "hostId": host, "greeting": "First" })
+        ),
+        run(
+            &hosts,
+            "save-host-greeting",
+            json!({ "hostId": host, "greeting": "Second" })
+        ),
+        run(&hosts, "get-host-greeting", json!({ "hostId": host })),
+    );
+    assert!(first.is_ok() && second.is_ok());
+    assert_eq!(read, Ok(json!({ "hostId": host, "greeting": "Second" })));
+}
+
+#[tokio::test]
+async fn a_failed_write_keeps_the_stored_greetings() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("missing").join("host-greetings.json");
+    let hosts = HostGreetings::load(&path).unwrap();
+    let save = json!({ "hostId": host_id(1), "greeting": "Moin!" });
+    assert_eq!(
+        run(&hosts, "save-host-greeting", save).await,
+        Err((500, "internalError".to_owned()))
+    );
+    assert_eq!(
+        run(&hosts, "get-host-greeting", json!({ "hostId": host_id(1) })).await,
+        Ok(json!({ "hostId": host_id(1), "greeting": null }))
     );
 }
 
@@ -259,62 +268,60 @@ async fn invalid_requests_are_refused_and_other_operations_are_not_found() {
         .await
         .is_ok()
     );
+    let host = host_id(1);
     for (operation, payload) in [
         ("get-host-greetings", json!({})),
         ("get-host-greetings", json!({ "proxyHostIds": [] })),
         ("get-host-greetings", json!({ "proxyHostIds": over_page })),
         (
             "get-host-greetings",
-            json!({ "proxyHostIds": [host_id(1), host_id(1)] }),
+            json!({ "proxyHostIds": [host, host] }),
         ),
+        ("get-host-greetings", json!({ "proxyHostIds": [host, 7] })),
+        ("get-host-greetings", json!({ "proxyHostIds": host })),
         (
             "get-host-greetings",
-            json!({ "proxyHostIds": [host_id(1), 7] }),
-        ),
-        ("get-host-greetings", json!({ "proxyHostIds": host_id(1) })),
-        (
-            "get-host-greetings",
-            json!({ "proxyHostIds": [host_id(1)], "extra": 1 }),
+            json!({ "proxyHostIds": [host], "extra": 1 }),
         ),
         ("get-host-greeting", json!({})),
-        ("get-host-greeting", json!({ "hostId": "Host 1" })),
+        ("get-host-greeting", json!({ "hostId": "host-1" })),
         (
             "get-host-greeting",
-            json!({ "hostId": "host-1", "greeting": null }),
+            json!({ "hostId": host, "greeting": null }),
         ),
-        ("save-host-greeting", json!({ "hostId": "host-1" })),
+        ("save-host-greeting", json!({ "hostId": host })),
         (
             "save-host-greeting",
-            json!({ "hostId": "host-1", "greeting": " padded " }),
-        ),
-        (
-            "save-host-greeting",
-            json!({ "hostId": "host-1", "greeting": "" }),
+            json!({ "hostId": "host-1", "greeting": "Moin!" }),
         ),
         (
             "save-host-greeting",
-            json!({ "hostId": "host-1", "greeting": "x".repeat(121) }),
+            json!({ "hostId": host, "greeting": " padded " }),
         ),
         (
             "save-host-greeting",
-            json!({ "hostId": "host-1", "greeting": "a\nb" }),
+            json!({ "hostId": host, "greeting": "" }),
         ),
         (
             "save-host-greeting",
-            json!({ "hostId": "host-1", "greeting": 7 }),
+            json!({ "hostId": host, "greeting": "x".repeat(121) }),
         ),
         (
             "save-host-greeting",
-            json!({ "hostId": "host 1", "greeting": "Moin!" }),
+            json!({ "hostId": host, "greeting": "a\nb" }),
         ),
         (
             "save-host-greeting",
-            json!({ "hostId": "host-1", "text": "Moin!" }),
+            json!({ "hostId": host, "greeting": 7 }),
+        ),
+        (
+            "save-host-greeting",
+            json!({ "hostId": host, "text": "Moin!" }),
         ),
     ] {
         assert_eq!(
             run(&hosts, operation, payload.clone()).await,
-            Err((400, "invalidRequest".to_owned())),
+            invalid(),
             "{operation} {payload}"
         );
     }
@@ -329,34 +336,49 @@ async fn invalid_requests_are_refused_and_other_operations_are_not_found() {
 }
 
 #[tokio::test]
+async fn a_greeting_longer_than_120_utf16_units_is_refused_as_the_platform_counts() {
+    let directory = tempfile::tempdir().unwrap();
+    let hosts = HostGreetings::load(directory.path().join("host-greetings.json")).unwrap();
+    // Each emoji is one character but two UTF-16 units.
+    let fits = json!({ "hostId": host_id(1), "greeting": "👋".repeat(60) });
+    assert_eq!(
+        run(&hosts, "save-host-greeting", fits.clone()).await,
+        Ok(fits)
+    );
+    let too_long = json!({ "hostId": host_id(1), "greeting": "👋".repeat(61) });
+    assert_eq!(run(&hosts, "save-host-greeting", too_long).await, invalid());
+}
+
+#[tokio::test]
 async fn the_file_holds_at_most_10000_hosts() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("host-greetings.json");
     let full: Map<String, Value> = (0..MAX_HOST_GREETINGS)
-        .map(|index| (format!("host-{index}"), json!("Hi")))
+        .map(|index| (host_id(index), json!("Hi")))
         .collect();
     fs::write(&path, json!({ "hosts": full }).to_string()).unwrap();
     let hosts = HostGreetings::load(&path).unwrap();
-    let another = json!({ "hostId": "another-host", "greeting": "Moin!" });
+    let another = host_id(MAX_HOST_GREETINGS);
+    let new_host = json!({ "hostId": another, "greeting": "Moin!" });
     assert_eq!(
-        run(&hosts, "save-host-greeting", another.clone()).await,
+        run(&hosts, "save-host-greeting", new_host.clone()).await,
         Err((409, "conflict".to_owned()))
     );
-    assert_eq!(stored(&path)["hosts"].get("another-host"), None);
+    assert_eq!(stored(&path)["hosts"].get(&another), None);
     // A host that already has a greeting can still change or remove it.
-    let change = json!({ "hostId": "host-1", "greeting": "Servus!" });
+    let change = json!({ "hostId": host_id(1), "greeting": "Servus!" });
     assert_eq!(
         run(&hosts, "save-host-greeting", change.clone()).await,
         Ok(change)
     );
-    let removal = json!({ "hostId": "host-2", "greeting": null });
+    let removal = json!({ "hostId": host_id(2), "greeting": null });
     assert_eq!(
         run(&hosts, "save-host-greeting", removal.clone()).await,
         Ok(removal)
     );
     assert_eq!(
-        run(&hosts, "save-host-greeting", another.clone()).await,
-        Ok(another)
+        run(&hosts, "save-host-greeting", new_host.clone()).await,
+        Ok(new_host)
     );
     assert_eq!(
         stored(&path)["hosts"].as_object().unwrap().len(),
@@ -364,7 +386,7 @@ async fn the_file_holds_at_most_10000_hosts() {
     );
 
     let mut over = stored(&path);
-    over["hosts"]["one-more"] = json!("Hi");
+    over["hosts"][host_id(MAX_HOST_GREETINGS + 1)] = json!("Hi");
     fs::write(&path, over.to_string()).unwrap();
     assert!(matches!(
         HostGreetings::load(&path),
@@ -376,17 +398,16 @@ async fn the_file_holds_at_most_10000_hosts() {
 fn a_corrupt_file_stops_the_start_instead_of_being_replaced() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("host-greetings.json");
+    let host = host_id(1);
     for state in [
         "not json".to_owned(),
-        r#"{"hosts":{"host-1":""}}"#.to_owned(),
-        r#"{"hosts":{"Host 1":"Moin!"}}"#.to_owned(),
-        r#"{"hosts":{"host-1":7}}"#.to_owned(),
-        r#"{"hosts":[]}"#.to_owned(),
-        r#"{"hosts":{},"extra":1}"#.to_owned(),
-        format!(
-            r#"{{"hosts":{{"host-1":"{}"}}}}"#,
-            "a".repeat(9 * 1024 * 1024)
-        ),
+        json!({ "hosts": { host.as_str(): "" } }).to_string(),
+        json!({ "hosts": { host.as_str(): 7 } }).to_string(),
+        json!({ "hosts": { host.as_str(): "👋".repeat(61) } }).to_string(),
+        json!({ "hosts": { "host-1": "Moin!" } }).to_string(),
+        json!({ "hosts": [] }).to_string(),
+        json!({ "hosts": {}, "extra": 1 }).to_string(),
+        json!({ "hosts": { host.as_str(): "a".repeat(9 * 1024 * 1024) } }).to_string(),
     ] {
         fs::write(&path, state).unwrap();
         assert!(matches!(

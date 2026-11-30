@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use tokio::sync::Mutex;
 
 use crate::{
-    greeting::is_greeting,
+    greeting::{MAX_GREETING_LENGTH, is_greeting},
     state::{StateError, StateFile, read_state},
 };
 
@@ -103,6 +103,8 @@ impl HostGreetings {
     async fn save(&self, host_id: &str, greeting: Option<&str>) -> Result<(), AppProblem> {
         let mut hosts = self.hosts.lock().await;
         if hosts.greetings.get(host_id).map(String::as_str) != greeting {
+            // Greetings of removed hosts stay until a save removes them; a fork that keeps many
+            // hosts should prune them against `listProxyHosts` before the limit refuses.
             if greeting.is_some()
                 && !hosts.greetings.contains_key(host_id)
                 && hosts.greetings.len() >= MAX_HOST_GREETINGS
@@ -136,8 +138,10 @@ fn read_host_greetings(document: &Value) -> Option<BTreeMap<String, String>> {
     hosts
         .iter()
         .map(|(host_id, greeting)| {
-            let greeting = greeting.as_str().filter(|greeting| is_greeting(greeting))?;
-            is_record_id(host_id).then(|| (host_id.clone(), greeting.to_owned()))
+            let greeting = greeting
+                .as_str()
+                .filter(|greeting| is_host_greeting(greeting))?;
+            is_proxy_host_id(host_id).then(|| (host_id.clone(), greeting.to_owned()))
         })
         .collect()
 }
@@ -157,13 +161,13 @@ fn read_proxy_host_ids(payload: &Value) -> Option<Vec<&str>> {
     (unique.len() == ids.len()).then_some(ids)
 }
 
-/// `{"hostId": ...}` of a host operation: the record ID of the host the platform passed.
+/// `{"hostId": ...}` of a host operation: the proxy host ID the platform passed.
 fn read_host_selector(payload: &Value) -> Option<&str> {
     let members = payload.as_object().filter(|members| members.len() == 1)?;
     members
         .get("hostId")?
         .as_str()
-        .filter(|id| is_record_id(id))
+        .filter(|id| is_proxy_host_id(id))
 }
 
 /// `{"hostId": ..., "greeting": ...}` of a save: a valid greeting, or null to remove it.
@@ -172,24 +176,22 @@ fn read_host_greeting_save(payload: &Value) -> Option<(&str, Option<&str>)> {
     let host_id = members
         .get("hostId")?
         .as_str()
-        .filter(|id| is_record_id(id))?;
+        .filter(|id| is_proxy_host_id(id))?;
     let greeting = match members.get("greeting")? {
         Value::Null => None,
-        greeting => Some(greeting.as_str().filter(|greeting| is_greeting(greeting))?),
+        greeting => Some(
+            greeting
+                .as_str()
+                .filter(|greeting| is_host_greeting(greeting))?,
+        ),
     };
     Some((host_id, greeting))
 }
 
-/// A platform record ID: `^[a-z0-9][a-z0-9_-]{0,63}$`.
-fn is_record_id(id: &str) -> bool {
-    let alphanumeric = |byte: &u8| byte.is_ascii_lowercase() || byte.is_ascii_digit();
-    id.as_bytes().split_first().is_some_and(|(first, rest)| {
-        alphanumeric(first)
-            && rest.len() < 64
-            && rest
-                .iter()
-                .all(|byte| alphanumeric(byte) || matches!(byte, b'_' | b'-'))
-    })
+/// A greeting for a host table cell: a valid greeting of at most 120 UTF-16 units, which is
+/// how the platform counts the cell text.
+fn is_host_greeting(text: &str) -> bool {
+    is_greeting(text) && text.encode_utf16().count() <= MAX_GREETING_LENGTH
 }
 
 /// A platform proxy host ID: a lowercase UUID of version 1 to 8 with the RFC 9562 variant.
