@@ -5,18 +5,21 @@ import { negotiateVersions } from '@rentnerproxy/app-contracts'
 import app from '../../../app.config.json'
 import { negotiatedVersions } from '../../../scripts/dev/runtime.ts'
 
-const negotiated = { appProtocol: '1.0.0', platformApi: '1.0.0', uiBridge: '1.0.0' }
+const negotiated = { appProtocol: '1.0.0', platformApi: '1.0.0', uiBridge: '1.3.0' }
 
 function offer(version: string) {
     return { platformApi: version, appProtocol: version, uiBridge: version }
 }
 
-test('A platform offering protocol 1.0.0 or 1.1.0 negotiates 1.0.0 for the manifest', () => {
-    // The lower bound of each range, so the app keeps 1.0.0 on a 1.1.0 platform.
-    expect(negotiateVersions(app.requires, offer('1.0.0'))).toEqual(negotiated)
-    expect(negotiateVersions(app.requires, offer('1.1.0'))).toEqual(negotiated)
+test('A platform negotiates the lower bounds: protocol 1.0.0 and UI bridge 1.3.0', () => {
+    // The lower bound of each range, so the app keeps 1.0.0 on a newer platform.
+    expect(negotiateVersions(app.requires, offer('1.3.0'))).toEqual(negotiated)
     // The local Platform stub tells the app the same versions.
     expect(negotiatedVersions).toEqual(negotiated)
+    // The platform draws the row action dialog from UI kit elements only from UI bridge 1.3.0.
+    expect(() => negotiateVersions(app.requires, offer('1.2.0'))).toThrow(
+        'The environment does not offer the protocol versions the manifest requires.',
+    )
 })
 
 test('A manifest requiring platform API 2.0.0 is refused by a platform of major 1', () => {
