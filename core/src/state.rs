@@ -8,7 +8,6 @@ use std::{
 };
 
 use serde_json::Value;
-use tokio::task::spawn_blocking;
 
 /// Why a saved greeting state cannot be loaded.
 #[derive(Debug)]
@@ -70,24 +69,22 @@ impl StateFile {
         }
     }
 
+    pub(crate) fn is_durable(&self) -> bool {
+        self.durable
+    }
+
     /// Replace the file with `bytes`, so a crash leaves either the old or the new content. Call
     /// [`Self::sync`] afterwards to make the rename durable.
-    pub(crate) async fn replace(&mut self, bytes: Vec<u8>) -> io::Result<()> {
-        let path = self.path.clone();
-        spawn_blocking(move || write_atomically(&path, &bytes))
-            .await
-            .map_err(io::Error::other)??;
+    pub(crate) fn replace(&mut self, bytes: &[u8]) -> io::Result<()> {
+        write_atomically(&self.path, bytes)?;
         self.durable = false;
         Ok(())
     }
 
     /// Sync the directory after a replacement, unless that already succeeded.
-    pub(crate) async fn sync(&mut self) -> io::Result<()> {
+    pub(crate) fn sync(&mut self) -> io::Result<()> {
         if !self.durable {
-            let path = self.path.clone();
-            spawn_blocking(move || sync_directory(&path))
-                .await
-                .map_err(io::Error::other)??;
+            sync_directory(&self.path)?;
             self.durable = true;
         }
         Ok(())

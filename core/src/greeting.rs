@@ -1,8 +1,8 @@
-use std::{io, path::PathBuf};
+use std::{io, path::PathBuf, sync::Arc};
 
 use rentnerproxy_app_runtime::{ApiRequest, App, AppProblem};
 use serde_json::{Value, json};
-use tokio::sync::Mutex;
+use tokio::{sync::Mutex, task::spawn_blocking};
 
 use crate::state::{StateError, StateFile, read_state};
 
@@ -36,7 +36,7 @@ pub(crate) fn is_greeting(text: &str) -> bool {
 pub struct Greeting {
     /// The current greeting. Holding the lock across a write orders writes and lets reads wait
     /// for a pending one.
-    current: Mutex<Current>,
+    current: Arc<Mutex<Current>>,
 }
 
 struct Current {
@@ -60,10 +60,10 @@ impl Greeting {
             None => DEFAULT_GREETING.to_owned(),
         };
         Ok(Self {
-            current: Mutex::new(Current {
+            current: Arc::new(Mutex::new(Current {
                 greeting,
                 file: StateFile::new(path),
-            }),
+            })),
         })
     }
 
@@ -82,13 +82,23 @@ impl Greeting {
     /// greeting, so it becomes current, but a crash may still restore the previous one until a
     /// later save succeeds.
     pub async fn save(&self, greeting: &str) -> io::Result<()> {
-        let mut current = self.current.lock().await;
-        if current.greeting != greeting {
-            let document = format!("{}\n", json!({ "greeting": greeting }));
-            current.file.replace(document.into_bytes()).await?;
-            greeting.clone_into(&mut current.greeting);
+        let mut current = Arc::clone(&self.current).lock_owned().await;
+        let changed = current.greeting != greeting;
+        if !changed && current.file.is_durable() {
+            return Ok(());
         }
-        current.file.sync().await
+        let greeting = greeting.to_owned();
+        // The blocking job keeps the lock even if the caller stops waiting for it.
+        spawn_blocking(move || {
+            if changed {
+                let document = format!("{}\n", json!({ "greeting": greeting }));
+                current.file.replace(document.as_bytes())?;
+                current.greeting = greeting;
+            }
+            current.file.sync()
+        })
+        .await
+        .map_err(io::Error::other)?
     }
 }
 

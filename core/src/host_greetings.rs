@@ -1,11 +1,12 @@
 use std::{
     collections::{BTreeMap, HashSet},
     path::PathBuf,
+    sync::Arc,
 };
 
 use rentnerproxy_app_runtime::AppProblem;
 use serde_json::{Value, json};
-use tokio::sync::Mutex;
+use tokio::{sync::Mutex, task::spawn_blocking};
 
 use crate::{
     greeting::{MAX_GREETING_LENGTH, is_greeting},
@@ -30,7 +31,7 @@ const MAX_STATE_BYTES: u64 = 8 * 1024 * 1024;
 /// that reads and saves the greeting of one host.
 pub struct HostGreetings {
     /// Holding the lock across a write orders writes and lets reads wait for a pending one.
-    hosts: Mutex<Hosts>,
+    hosts: Arc<Mutex<Hosts>>,
 }
 
 struct Hosts {
@@ -52,10 +53,10 @@ impl HostGreetings {
             None => BTreeMap::new(),
         };
         Ok(Self {
-            hosts: Mutex::new(Hosts {
+            hosts: Arc::new(Mutex::new(Hosts {
                 greetings,
                 file: StateFile::new(path),
-            }),
+            })),
         })
     }
 
@@ -101,8 +102,8 @@ impl HostGreetings {
     /// the stored value again writes nothing, but retries a directory sync that failed before.
     /// After a failed write the previous greetings stay current, as in [`crate::Greeting::save`].
     async fn save(&self, host_id: &str, greeting: Option<&str>) -> Result<(), AppProblem> {
-        let mut hosts = self.hosts.lock().await;
-        if hosts.greetings.get(host_id).map(String::as_str) != greeting {
+        let mut hosts = Arc::clone(&self.hosts).lock_owned().await;
+        let next = if hosts.greetings.get(host_id).map(String::as_str) != greeting {
             // Greetings of removed hosts stay until a save removes them; a fork that keeps many
             // hosts should prune them against `listProxyHosts` before the limit refuses.
             if greeting.is_some()
@@ -116,15 +117,25 @@ impl HostGreetings {
                 Some(greeting) => next.insert(host_id.to_owned(), greeting.to_owned()),
                 None => next.remove(host_id),
             };
-            let document = format!("{}\n", json!({ "hosts": &next }));
-            hosts
-                .file
-                .replace(document.into_bytes())
-                .await
-                .map_err(|_| AppProblem::internal())?;
-            hosts.greetings = next;
+            Some(next)
+        } else {
+            None
+        };
+        if next.is_none() && hosts.file.is_durable() {
+            return Ok(());
         }
-        hosts.file.sync().await.map_err(|_| AppProblem::internal())
+        // The blocking job keeps the lock through replacement and directory sync.
+        spawn_blocking(move || {
+            if let Some(next) = next {
+                let document = format!("{}\n", json!({ "hosts": &next }));
+                hosts.file.replace(document.as_bytes())?;
+                hosts.greetings = next;
+            }
+            hosts.file.sync()
+        })
+        .await
+        .map_err(|_| AppProblem::internal())?
+        .map_err(|_| AppProblem::internal())
     }
 }
 
