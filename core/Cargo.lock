@@ -931,9 +931,9 @@ dependencies = [
 
 [[package]]
 name = "rentnerproxy-app-runtime"
-version = "1.5.0"
+version = "1.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c127feae44b88f2b461f4fe2a2cc0bef3350d93d103f2d6b15b289e3ceebaef4"
+checksum = "3d9b9bdb14c7a453323fe002052d1c703684b92f6bf4eadd03c6f7fa45998409"
 dependencies = [
  "bytes",
  "http-body-util",
