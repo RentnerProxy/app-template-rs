@@ -1,7 +1,7 @@
 import { chmod, copyFile, lstat, mkdir, mkdtemp, readdir, rm } from 'node:fs/promises'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 
-import { parseAppManifest } from '@rentnerproxy/app-contracts'
+import { validateAppUi } from '@rentnerproxy/app-contracts'
 
 import app from '../app.config.json'
 import { writePackageArchive } from './archive.ts'
@@ -34,9 +34,8 @@ async function buildPackage(
     target: ReturnType<typeof getNativeTarget>,
     source: { repositoryId: string; commit: string },
 ) {
-    const manifest = { ...app, target, source }
-    // Fail before compiling when app.config.json breaks the published manifest contract.
-    parseAppManifest(manifest)
+    const openApi = await Bun.file(join(root, 'api/openapi.json')).text()
+    const manifest = validateAppUi({ ...app, target, source }, JSON.parse(openApi))
     await mkdir(directory, { recursive: true })
     if (!(await lstat(directory)).isDirectory() || (await readdir(directory)).length !== 0) {
         throw new Error('Package output must be an empty directory')
@@ -48,7 +47,7 @@ async function buildPackage(
     await chmod(executable, 0o755)
     await buildUi(join(directory, 'ui'))
     await mkdir(join(directory, 'api'))
-    await copyFile(join(root, 'api/openapi.json'), join(directory, app.api))
+    await Bun.write(join(directory, manifest.api), openApi)
     await copyFile(join(root, 'LICENSE'), join(directory, 'LICENSE'))
     await copyMigrations(directory)
     await Bun.write(join(directory, 'app.json'), JSON.stringify(manifest) + '\n')
