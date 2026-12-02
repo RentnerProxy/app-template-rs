@@ -52,7 +52,7 @@ To see the UI drawn the way the platform draws installed apps, start a platform 
 
 Platform passes the bootstrap descriptor on stdin and authorizes access to the private `app.sock` and `core.sock` sockets. `Bootstrap::read` checks it, and the backend verifies its own installation context with `PlatformClient::verify_context` before it announces readiness. `AppServer` authenticates every request on `app.sock` and validates payloads and results against the contract. Greeting stores its greeting in its private working directory.
 
-The `requires` ranges in `app.config.json` decide the protocol versions the app runs with. The platform negotiates the lower bound of each range, at most the version it implements, and tells the app exactly those versions in the bootstrap. `Bootstrap::read` accepts them, and readiness reports the negotiated `appProtocol`, capped at the protocol of the runtime's contract crate (`PROTOCOL_VERSION`). Keep `>=1.0.0 <2.0.0` to run on every platform of major 1. Raise a lower bound only when the app uses a feature of that protocol, and for `appProtocol` or `platformApi` only with a `rentnerproxy-app-runtime` release that speaks it; platforms below it then refuse to install the app. The example requires `uiBridge` `>=1.3.0 <2.0.0`, because the platform draws the row action from UI kit elements from UI bridge 1.3.0 on; an app without UI kit elements can keep `>=1.0.0`.
+The `requires` ranges in `app.config.json` decide the protocol versions the app runs with. The platform negotiates the lower bound of each range and passes those versions in the bootstrap. It refuses to install an app if it cannot meet a lower bound. Readiness reports the negotiated `appProtocol`, capped at the runtime contract's `PROTOCOL_VERSION`. This example requires `appProtocol` 1.0.0, `platformApi` 1.1.0 for the host table's filtered results, and `uiBridge` 1.3.0 for its row action dialog.
 
 Every app operation carries an idempotency key (`request.idempotency_key()`), and the platform may deliver the same request again, for example after a lost response. `save-greeting` sets an absolute value, so a repeat is harmless. An operation whose repeat would change state again, such as one that appends, counts or sends something, must store each key with its result in the same transaction as the change and answer a repeat with the stored result.
 
@@ -70,10 +70,14 @@ At runtime, `AppDatabase::from_env()` reads `RENTNERPROXY_APP_DATABASE_URL_FILE`
 
 The build produces `bin/app`, a generated `app.json` with target and source identity, `api/openapi.json`, `ui/` assets, `migrations/`, and `LICENSE`. The backend is a native binary linked against the glibc of the build host. Build on a host whose glibc is not newer than the appliance's (Debian 13); the CI runners and the appliance runtime test check this.
 
-The [Marketplace candidate build](https://github.com/RentnerProxy/marketplace/issues/105) uses the same `bun run build` entrypoint. It supplies `APP_PACKAGE_DIR`, `APP_TARGET`, `APP_SOURCE_REPOSITORY_ID` and `APP_SOURCE_COMMIT`.
+The build checks the manifest, UI extensions and result filters before it compiles the backend. See the [SDK guide to UI operation access and build validation](https://github.com/RentnerProxy/app-sdk/blob/main/README.md#ui-operation-access).
 
-- **Crates**: it fetches the crates of `core/Cargo.lock`. They must come from crates.io, or from a RentnerProxy Git repository pinned to a full commit.
+The Marketplace candidate build uses the same `bun run build` entrypoint. It supplies `APP_PACKAGE_DIR`, `APP_TARGET`, `APP_SOURCE_REPOSITORY_ID` and `APP_SOURCE_COMMIT`. See the [SDK package and candidate checks](https://github.com/RentnerProxy/app-sdk/blob/main/core/app-pipeline/README.md).
+
+- **Crates** must come from crates.io. The lockfile is `core/Cargo.lock`, and local path dependencies must stay inside the workspace.
 - **Toolchain**: it compiles the backend offline with its own pinned stable Rust toolchain on Debian 13, without `core/rust-toolchain.toml` and without `.cargo/` configuration. Keep `rust-version` in `core/Cargo.toml` accurate.
 - **Checks**: it checks the package against the appliance's libraries and starts it in the appliance.
 
-Push the intended revision to a public GitHub repository. Submit its `owner/repo` and the full commit SHA from `git rev-parse HEAD`, along with the app ID, version, and targets. Marketplace builds the submitted source in isolation. Its approval and signed catalog workflow uses the exact approved package digests.
+In Marketplace App submissions, request a publisher claim for your public GitHub repository (`owner/repo`). Copy the challenge Marketplace shows into `.github/marketplace-publisher.txt` as a single line and commit it to the repository's default branch. Use the namespace shown for the claim when choosing your app ID.
+
+Push the intended revision and submit it under the claim with its full commit SHA from `git rev-parse HEAD`, app ID, version and targets. Marketplace builds the submitted source in isolation. Its approval and signed catalog workflow uses the exact approved package digests.
