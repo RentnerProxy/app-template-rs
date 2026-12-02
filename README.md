@@ -74,7 +74,7 @@ The build checks the manifest, UI extensions and result filters before it compil
 
 The Marketplace candidate build uses the same `bun run build` entrypoint. It supplies `APP_PACKAGE_DIR`, `APP_TARGET`, `APP_SOURCE_REPOSITORY_ID` and `APP_SOURCE_COMMIT`. See the [SDK package and candidate checks](https://github.com/RentnerProxy/app-sdk/blob/main/core/app-pipeline/README.md).
 
-- **Crates**: it fetches the crates of `core/Cargo.lock`. They must come from crates.io, or from a RentnerProxy Git repository pinned to a full commit.
+- **Crates** must come from crates.io. The lockfile is `core/Cargo.lock`, and local path dependencies must stay inside the workspace.
 - **Toolchain**: it compiles the backend offline with its own pinned stable Rust toolchain on Debian 13, without `core/rust-toolchain.toml` and without `.cargo/` configuration. Keep `rust-version` in `core/Cargo.toml` accurate.
 - **Checks**: it checks the package against the appliance's libraries and starts it in the appliance.
 

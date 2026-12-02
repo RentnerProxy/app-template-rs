@@ -159,7 +159,9 @@ test.skipIf(process.platform !== 'linux')(
         const executable = process.env.GREETING_APP_EXECUTABLE
         try {
             await Promise.all(
-                ['index.html', 'app.js', 'app.css'].map((file) => Bun.write(join(directory, file), ' ')),
+                ['index.html', 'app.js', 'app.css'].map((file) =>
+                    Bun.write(join(directory, file), ' '),
+                ),
             )
             const host = await startDevHost({
                 uiDirectory: directory,

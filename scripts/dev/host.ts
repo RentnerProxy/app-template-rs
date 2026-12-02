@@ -1,5 +1,7 @@
 import { join } from 'node:path'
 
+import { rpcLimits } from '@rentnerproxy/app-contracts'
+
 import { isRecord, isRecordId, readGreeting } from '../../web/src/lib/greeting.ts'
 
 import { answerPlatformCall } from './platform-call.ts'
@@ -16,8 +18,6 @@ interface DevHostOptions {
 }
 
 const assetPrefix = '/__app-ui/greeting-fixture/'
-// Match the Platform's App UI preview request limit.
-const maxRequestBodySize = 1_048_576
 const assets = new Map([
     ['index.html', { mime: 'text/html; charset=utf-8', destination: 'iframe' }],
     ['app.js', { mime: 'text/javascript; charset=utf-8', destination: 'script' }],
@@ -136,7 +136,7 @@ export async function startDevHost({
             hostname: '127.0.0.1',
             port,
             development: false,
-            maxRequestBodySize,
+            maxRequestBodySize: rpcLimits.maxJsonBytes,
             async fetch(request, listener) {
                 const { host, origin } = listener.url
                 if (request.headers.get('Host') !== host) return new Response(null, { status: 403 })
